@@ -599,7 +599,26 @@ function fileNameFor(title, url, mediaType) {
 
 // ── 工具 ─────────────────────────────────────────────────
 function api(path, opts) {
-  return fetch(API + path, opts).then(function (r) { return r.json() })
+  // 宿主兜底的 404 是 text/plain 的 "not found"，401 是 "unauthorized"。
+  // 直接 r.json() 只会抛出 `Unexpected token 'o', "not found" is not valid JSON`，
+  // 看不出是"插件没加载"还是"宿主没准入"，所以先取文本再按 content-type 判断。
+  return fetch(API + path, opts).then(function (r) {
+    return r.text().then(function (body) {
+      var type = (r.headers && typeof r.headers.get === 'function' && r.headers.get('content-type')) || ''
+      if (type.indexOf('json') < 0) {
+        if (r.status === 401) throw new Error('宿主未准入（HTTP 401）：刷新页面后重试')
+        if (r.status === 404 || String(body).slice(0, 9) === 'not found') {
+          throw new Error('接口不存在（HTTP 404）：插件可能没有加载或被插件管理器禁用')
+        }
+        throw new Error('服务返回了非 JSON 响应（HTTP ' + r.status + '）：' + String(body).slice(0, 160))
+      }
+      try {
+        return JSON.parse(body)
+      } catch (e) {
+        throw new Error('服务返回的不是合法 JSON（HTTP ' + r.status + '）：' + String(body).slice(0, 160))
+      }
+    })
+  })
 }
 function fmtTime(d) {
   if (!d) return ''
