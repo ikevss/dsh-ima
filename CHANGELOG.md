@@ -2,6 +2,18 @@
 
 本文件记录每个版本的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.14.0] - 2026-12-15
+
+### 修复
+- **绑定一直失败（DSH 0.3.0 下面板所有请求 404）**。0.2.2 时 DSH 的 webServer 不校验请求来源，插件用 `connection.isAuthenticated()` 自己做了准入。0.3.0 **删除了这个 API**，换成 webServer 在分发到插件路由前触发 `webserver/authorize` 事件，由连接服务执行 Host + Origin 信任围栏和浏览器认证，被拒时直接返回 401/403。
+
+  但插件里那段手写准入检测到 `conn.isAuthenticated` 不存在，就按"宁可不给也不裸奔"直接**放弃注册整个 `/api/ima` 路由**。结果面板的每个请求都落到 DSH 的默认 404，表现为"绑定永远失败"。
+
+  现在：**去掉手写准入，完全交给 DSH 的原生围栏**。请求能到达 handler 就意味着已经过了 DSH 的信任校验，插件不再自校验。安全强度不变（围栏由 DSH 提供），路由恢复注册。
+
+### 测试
+- `test/verify-auth-guard.js` 重写：断言不再调用 0.3.0 已删除的 API、不因连接服务缺失而放弃注册路由、路由照常注册、注释记录了交给 DSH 原生围栏。
+
 ## [1.13.0] - 2026-12-15
 
 ### 修复
