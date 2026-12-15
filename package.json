@@ -1,6 +1,6 @@
 {
   "name": "ik-dsh-ima",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "腾讯ima知识库接入 DeepSeek Harness：侧边栏浏览、跨库搜正文、上传文件（能读也能写）",
   "main": "lib/index.js",
   "icon": "assets/logo-256.png",
@@ -13,19 +13,8 @@
   "bugs": {
     "url": "https://github.com/ikevss/dsh-ima/issues"
   },
-  "keywords": [
-    "dsh",
-    "deepseek-harness",
-    "ima",
-    "knowledge-base",
-    "plugin",
-    "tencent"
-  ],
   "author": "ikevss",
   "license": "MIT",
-  "engines": {
-    "node": ">=18.0.0"
-  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -53,6 +42,10 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
+  "engines": {
+    "node": ">=18.0.0",
+    "dsh": ">=0.2.0-rc.1"
+  },
   "keywords": [
     "dsh",
     "deepseek-harness",

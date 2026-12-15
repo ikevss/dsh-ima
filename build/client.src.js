@@ -4,7 +4,7 @@
  * 可用变量：
  *   require            DSH 模块加载器
  *   __VIEWER_CSS__     预览引擎的样式（构建时注入的 JSON 字符串）
- *   window.__DSH_IMA_VIEWER__  预览引擎（构建时注入的 IIFE 设置）
+ *   window.__DSH_IMA_VIEWER__  预览引擎（由 /api/ima/viewer.js 按需加载后才存在）
  *
  * ⚠️ sidebar.panellist 注册的组件只能是「图标」：
  *    侧边栏自己渲染 <button aria-label={label}><span class=glyph>{组件}</span><span class=title>{label}</span></button>
@@ -918,6 +918,49 @@ function beautifyNoteText(raw, title) {
   return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '')
 }
 
+// ── 预览引擎按需加载 ──────────────────────────────────────
+/**
+ * 预览引擎（8.7MB）不在 client.js 里，而是由宿主半通过 /api/ima/viewer.js 提供，
+ * 用户第一次点开文件时才拉进来。
+ *
+ * 为什么：把引擎塞进 client.js 会让它变成 8.76MB（同类插件约 0.94MB），
+ * 实测在 DSH 0.3.0 下这么大的客户端包加载失败，侧边栏面板根本注册不出来。
+ *
+ * 用 <script src> 注入而不是 eval，是为了让浏览器正常走缓存与 CSP 校验。
+ */
+var VIEWER_URL = API + '/viewer.js'
+var viewerPromise = null
+
+function ensureViewer() {
+  if (window.__DSH_IMA_VIEWER__) return Promise.resolve(window.__DSH_IMA_VIEWER__)
+  if (viewerPromise) return viewerPromise
+
+  viewerPromise = new Promise(function (resolve, reject) {
+    // 超时保护：8.7MB 首次加载在慢机器上可能要几秒，给足 40 秒
+    var timer = setTimeout(function () {
+      viewerPromise = null
+      reject(new Error('预览引擎加载超时'))
+    }, 40000)
+
+    var s = document.createElement('script')
+    s.src = VIEWER_URL
+    s.async = true
+    s.dataset.plugin = 'dsh-ima'
+    s.onload = function () {
+      clearTimeout(timer)
+      if (window.__DSH_IMA_VIEWER__) resolve(window.__DSH_IMA_VIEWER__)
+      else reject(new Error('预览引擎加载后未就绪'))
+    }
+    s.onerror = function () {
+      clearTimeout(timer)
+      viewerPromise = null
+      reject(new Error('预览引擎加载失败'))
+    }
+    document.head.appendChild(s)
+  })
+  return viewerPromise
+}
+
 // ── 预览挂载器（真正用 open-file-viewer 渲染） ────────────
 // 引擎认不出的格式（比如 PDF —— 我们没打 pdfPlugin，它有 Node 原生依赖）
 // 自动退回浏览器原生 iframe，不让用户看到空白
@@ -926,12 +969,29 @@ function ViewerBox(props) {
   var instRef = React.useRef(null)
   var fs = React.useState(false)
   var fallback = fs[0], setFallback = fs[1]
+  // 引擎是异步来的，加载期间要有画面，不能白屏
+  var vs = React.useState(!!window.__DSH_IMA_VIEWER__)
+  var ready = vs[0], setReady = vs[1]
+  var er = React.useState('')
+  var loadErr = er[0], setLoadErr = er[1]
 
   React.useEffect(function () { setFallback(false) }, [props.source])
 
+  // 第一次用到就把它拉进来，之后常驻
+  React.useEffect(function () {
+    if (ready) return
+    var alive = true
+    ensureViewer().then(function () {
+      if (alive) setReady(true)
+    }, function (e) {
+      if (alive) setLoadErr(errText(e, '加载预览'))
+    })
+    return function () { alive = false }
+  }, [ready])
+
   React.useEffect(function () {
     var V = window.__DSH_IMA_VIEWER__
-    if (fallback || !ref.current || !V) return
+    if (!ready || fallback || !ref.current || !V) return
     var destroyed = false
 
     try {
@@ -957,9 +1017,22 @@ function ViewerBox(props) {
       destroyed = true
       if (instRef.current) { try { instRef.current.destroy() } catch (e) {} instRef.current = null }
     }
-  }, [props.source, props.fileName, fallback])
+  }, [props.source, props.fileName, fallback, ready])
 
-  if (fallback) {
+  // 引擎还没到位：先给个占位，说明在干什么
+  if (!ready && !loadErr && !fallback) {
+    return h('div', { className: 'dsh-ima-vbox', style: { flex: 1, minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' } },
+      h('div', { className: 'dsh-ima-emptybox' },
+        h('span', { className: 'dsh-ima-spin' }),
+        h('div', { className: 'dsh-ima-empty-t', style: { marginTop: '10px' } }, '正在准备预览…'),
+        h('div', { className: 'dsh-ima-empty-d' }, '第一次打开会稍慢，之后就好了'),
+      ),
+    )
+  }
+
+  // 引擎加载失败：直接走原生兜底（不在渲染期 setState）
+  var useFallback = fallback || !!loadErr
+  if (useFallback) {
     // 原生兜底：PDF / 图片 / 音视频浏览器都能直接渲染
     var ext = String(props.fileName || '').split('.').pop().toLowerCase()
     if (ext === 'pdf') {
@@ -1475,8 +1548,9 @@ function ImaPage(props) {
   var prettyTextForHit = isFlatText ? prettyText : ''
 
   if (preview) {
-    var V = window.__DSH_IMA_VIEWER__
-    if (V && preview.url) {
+    // 注意：不能再判断 window.__DSH_IMA_VIEWER__ 是否已加载 ——
+    // 引擎现在是按需加载的，首屏一定还不在。交给 ViewerBox 自己去拉。
+    if (preview.url) {
       // 有直链就让预览引擎处理（COS 带 ACAO:*，浏览器可直接取）
       // ⚠️ 必须传带扩展名的文件名：ima 的标题常常没有扩展名，
       //    引擎认不出格式就会显示"不支持预览"（播客/录音就是栽在这）
@@ -2423,7 +2497,7 @@ function apply(ctx) {
   }
   applied = true
   injectCss()
-  console.log('[dsh-ima] 浏览器半初始化，预览引擎:', window.__DSH_IMA_VIEWER__ ? '已加载' : '缺失')
+  console.log('[dsh-ima] 浏览器半初始化（预览引擎按需加载，首次预览时才拉）')
 
   ctx.slots.inject('sidebar.panellist', function () {
     return ctx.slots.register({

@@ -1,7 +1,16 @@
 /**
- * 构建脚本：把预览引擎 + 插件逻辑合成一份 lib/client.js
+ * 构建脚本：产出两份文件
  *
- * 产物格式必须是 DSH 的闭包工厂：
+ *   lib/client.js  —— DSH 的客户端模块（小，首屏就要加载）
+ *   lib/viewer.js  —— 预览引擎（大，用户第一次点开文件才加载）
+ *
+ * 为什么要拆：
+ *   预览引擎（@open-file-viewer/core + docx-preview + xlsx + mammoth…）有 8.7MB。
+ *   全塞进 client.js 会变成 8.76MB，而同类插件只有 0.94MB —— 实测在 DSH 0.3.0
+ *   下这么大的客户端包加载失败，面板根本没注册出来。
+ *   拆开后 client.js 只有几百 KB，预览按需加载，首屏也快得多。
+ *
+ * client 产物格式必须是 DSH 的闭包工厂：
  *   window.__ModuleLoader__.load({ id, factory: (require) => { ...; exports.apply / exports.inject } })
  *
  * 用法：node build/build.mjs
@@ -65,7 +74,7 @@ function optionalExternal() {
   }
 }
 
-console.log('[build] 打包预览引擎…')
+console.log('[build] 打包预览引擎（独立文件）…')
 
 const result = await build({
   entryPoints: [path.join(here, 'viewer.src.js')],
@@ -83,7 +92,6 @@ const result = await build({
   logLevel: 'warning',
 })
 
-console.log('[build] 产物清单:')
 result.outputFiles.forEach((f) => console.log(`  ${path.basename(f.path)}  ${(f.text.length / 1024).toFixed(0)} KB`))
 
 // esbuild 在 write:false 时按扩展名产出，稳一点：CSS 认 .css，JS 取剩下的最大那份
@@ -95,6 +103,30 @@ const viewerCode = jsFiles.sort((a, b) => b.text.length - a.text.length).map((f)
 if (!viewerCode) throw new Error('构建失败：没有产出 JS')
 console.log(`[build] 引擎: ${(viewerCode.length / 1024).toFixed(0)} KB, 样式: ${(viewerCss.length / 1024).toFixed(0)} KB`)
 
+// ── 写出独立的 viewer.js ────────────────────────────────
+// 它自己把 CSS 注入页面，自己把引擎挂到 window，client 半只负责按需把它拉进来。
+const viewerHeader = `/* 自动生成，请勿直接编辑。源码：build/viewer.src.js */
+/* 重新构建：node build/build.mjs */
+/* 这是预览引擎，由 client.js 在第一次需要预览时按需加载。 */
+var __DSH_IMA_VIEWER_CSS__ = ${JSON.stringify(viewerCss)};
+(function () {
+  if (__DSH_IMA_VIEWER_CSS__ && typeof document !== 'undefined') {
+    var id = 'dsh-ima/viewer.css';
+    if (!document.querySelector('style[data-plugin-css=' + JSON.stringify(id) + ']')) {
+      var tag = document.createElement('style');
+      tag.dataset.plugin = 'dsh-ima';
+      tag.dataset.pluginCss = id;
+      tag.textContent = __DSH_IMA_VIEWER_CSS__;
+      document.head.appendChild(tag);
+    }
+  }
+})();
+`
+const viewerOut = path.join(root, 'lib', 'viewer.js')
+fs.writeFileSync(viewerOut, viewerHeader + '\n' + viewerCode + '\n')
+console.log(`[build] 产出 ${viewerOut} (${(fs.statSync(viewerOut).size / 1024 / 1024).toFixed(2)} MB)`)
+
+// ── 组装 client.js（不含预览引擎）────────────────────────
 let clientSrc = fs.readFileSync(path.join(here, 'client.src.js'), 'utf8')
 
 /**
@@ -118,17 +150,14 @@ console.log('[build] 图标模块已内联:', (iconsInline.length / 1024).toFixe
 /** 缩进，让它嵌进 factory 里也好看 */
 const indent = (s, n) => s.split('\n').map((l) => (l ? ' '.repeat(n) + l : l)).join('\n')
 
-const out = `/* 自动生成，请勿直接编辑。源码：build/client.src.js + build/viewer.src.js */
+const out = `/* 自动生成，请勿直接编辑。源码：build/client.src.js */
 /* 重新构建：node build/build.mjs */
+/* 预览引擎已拆到 lib/viewer.js，由宿主半的 /api/ima/viewer.js 提供，首次预览时才加载。 */
 window.__ModuleLoader__.load({
   id: 'ik-dsh-ima',
   factory: (require) => {
     var module = { exports: {} }
     var exports = module.exports
-
-    var __VIEWER_CSS__ = ${JSON.stringify(viewerCss)}
-
-${indent(viewerCode, 4)}
 
 ${indent(clientSrc, 4)}
 
@@ -140,3 +169,4 @@ ${indent(clientSrc, 4)}
 const outFile = path.join(root, 'lib', 'client.js')
 fs.writeFileSync(outFile, out)
 console.log(`[build] 产出 ${outFile} (${(out.length / 1024).toFixed(0)} KB)`)
+console.log(`[build] 合计: client ${(out.length / 1024).toFixed(0)} KB + viewer ${(fs.statSync(viewerOut).size / 1024).toFixed(0)} KB`)

@@ -75,6 +75,22 @@ const files = pkg.files || []
 check('assets/logo.svg 实际存在', fs.existsSync(path.join(ROOT, 'assets', 'logo.svg')))
 check('assets/logo-256.png 实际存在', fs.existsSync(path.join(ROOT, 'assets', 'logo-256.png')))
 
+// 预览引擎拆成了独立文件，必须随包发出；缺了它预览会 503
+const viewerFile = path.join(ROOT, 'lib', 'viewer.js')
+const clientFile = path.join(ROOT, 'lib', 'client.js')
+check('lib/viewer.js 实际存在（预览引擎）', fs.existsSync(viewerFile))
+check('lib/client.js 实际存在', fs.existsSync(clientFile))
+if (fs.existsSync(clientFile) && fs.existsSync(viewerFile)) {
+  const cSize = fs.statSync(clientFile).size
+  const vSize = fs.statSync(viewerFile).size
+  // client.js 必须远小于 viewer.js —— 引擎跑偏回 client 里会让 DSH 0.3.0 加载失败
+  check(
+    'client.js 比 viewer.js 小得多（引擎没跑回 client）',
+    cSize < vSize / 4,
+    `client ${(cSize / 1024).toFixed(0)}KB vs viewer ${(vSize / 1024 / 1024).toFixed(2)}MB`,
+  )
+}
+
 console.log(`\n${bad === 0 ? '全部通过 —— 可以发布' : bad + ' 项不通过 —— 不要发布'}`)
 if (bad) {
   console.log('\n⚠️ repository 字段是插件市场识别仓库的唯一依据，删了会认不回来。')

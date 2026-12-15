@@ -73,12 +73,20 @@ check_repeated_names → create_media（拿 COS 临时凭证）→ COS PUT 上�
 | 首次加载文件列表 | 6 行骨架屏 shimmer，与真实行同高，加载完不跳动 |
 | 刷新已有列表 | 顶部 2px 进度条 + 旧列表降到 45%（不清空，不闪白） |
 | 进入文件夹 | 列表逐项淡入上移，级联 18ms（超过 10 项不再排队） |
-| 打开 / 返回预览 | 淡入 220ms |
+| 打开 / 返回预览 | 淡入 220ms；**首次打开**会先拉预览引擎（8.6MB），显示「正在准备预览…」，之后走缓存秒开 |
 | 拖文件进面板 | 遮罩渐显 180ms（常驻 DOM，不闪） |
 | 多文件上传 | 每行独立状态 + 左侧呼吸竖条 + 底部流动进度条 |
 | 出错 | 带图标的 Alert，附「重试」「知道了」 |
 
 无障碍：`:focus-visible` 焦点环、文件行支持 Tab + 回车、触控目标 ≥32px、支持 `prefers-reduced-motion` 降级。
+
+### 为什么预览引擎是单独加载的
+
+界面包 `lib/client.js` 只有 **171KB**，预览引擎 `lib/viewer.js`（8.6MB）由宿主半通过 `/api/ima/viewer.js` 提供，**第一次点开文件时才拉**。
+
+原因：把引擎塞进界面包会变成 8.76MB，而同类插件约 0.94MB —— 实测在 DSH **0.3.0** 下这么大的客户端包加载失败，侧边栏面板根本注册不出来。拆开后首屏快了一个量级，代价只是第一次预览多等一两秒。
+
+引擎加载失败会自动退回浏览器原生渲染（PDF / 图片 / 音视频本来就能直接看），不会让你卡在转圈上。
 
 ## 界面预览
 
@@ -116,7 +124,7 @@ ima 的笔记接口返回的是一段**展平的纯文本**，段落边界在 im
 
 | 项目 | 要求 | 说明 |
 |---|---|---|
-| DeepSeek Harness | **0.2.2-rc.1** | 当前实测版本；0.2.0-rc.1 起接口保持兼容 |
+| DeepSeek Harness | **0.3.0-rc.1** | 当前实测版本；0.2.0-rc.1 起接口兼容 |
 | Node.js | ≥ 18（推荐 ≥ 22） | 宿主半要求；绑定自动化用到 Node 内置 WebSocket，22 起零依赖 |
 | 浏览器 | Chrome 或 Edge | 仅「一键绑定」需要；都没有会自动降级为手动填写方式 |
 | 操作系统 | Windows / macOS / Linux | 宿主半为纯 Node 实现，无原生模块依赖 |
@@ -437,7 +445,7 @@ node build/build.mjs         # 重新打包
 - 5 agent tools: `ima_search_files`, `ima_list_knowledge_bases`, `ima_search_knowledge_bases`, `ima_list_kb_files`, `ima_read_file`
 - One-click binding: a browser opens the ima login page, everything else is automatic
 
-**Requirements**: DeepSeek Harness **0.2.0-rc.1** (tested; other 0.2.x likely compatible) · Node.js ≥ 18 (22+ recommended) · Chrome or Edge for one-click binding (falls back to manual setup otherwise). Screenshots above use demo data.
+**Requirements**: DeepSeek Harness **0.3.0-rc.1** (tested; 0.2.0-rc.1 and later compatible) · Node.js ≥ 18 (22+ recommended) · Chrome or Edge for one-click binding (falls back to manual setup otherwise). Screenshots above use demo data.
 
 See the Chinese section above for installation steps. Licensed under MIT.
 

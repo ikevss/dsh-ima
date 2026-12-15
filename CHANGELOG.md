@@ -2,6 +2,30 @@
 
 本文件记录每个版本的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.13.0] - 2026-12-15
+
+### 修复
+- **兼容 DSH 0.3.0-rc.1**。DSH 从 0.2.2 升到 0.3.0 后，插件宿主半照常加载（agent 工具可用），但**侧边栏面板没注册出来**——`sidebar.panellist` 槽位里没有「腾讯ima知识库」。
+
+  根因：客户端包 **8.76MB**，其中 8.7MB 是内置的文档预览引擎。同类正常工作的插件只有 0.94MB。这么大的客户端包在 0.3.0 下加载失败，而宿主侧看不到浏览器端的这个错误。
+
+- **预览引擎拆包**：`lib/client.js` 8.76MB → **171KB**，引擎独立成 `lib/viewer.js`（8.56MB），由宿主半的 `/api/ima/viewer.js` 提供，**用户第一次点开文件时才加载**。
+
+  配套改动：
+  - 首次预览显示「正在准备预览…」，不是白屏
+  - 引擎加载失败自动退回浏览器原生渲染（PDF/图片/音视频本来就能直接看）
+  - viewer.js 带 ETag，第二次起浏览器 304，不重复下载
+  - viewer.js 自己注入自己的 CSS，不再占 client 的体积
+
+- **预览区不再预判引擎是否已加载**。之前先看 `window.__DSH_IMA_VIEWER__` 在不在，现在引擎是异步来的，那样写会让有直链的文件（PDF/Word）一律显示不出来。
+
+### 新增
+- `package.json` 声明 `engines.dsh: >=0.2.0-rc.1`，让 DSH 能识别兼容范围。
+
+### 测试
+- `test/verify-build.js` 增加硬约束：**client.js 必须小于 1MB**，防止引擎又被塞回去。
+- `test/verify-package.js` 增加：viewer.js 随包发出、client.js 比 viewer.js 小得多。
+
 ## [1.12.0] - 2026-11-23
 
 ### 变更
