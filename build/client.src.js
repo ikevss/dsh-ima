@@ -257,7 +257,17 @@ function injectStyle(tagId, css, plugin) {
 }
 function injectCss() {
   injectStyle(CSS_TAG_ID, CSS, 'dsh-ima')
-  injectStyle('dsh-ima/viewer.css', window.__DSH_IMA_VIEWER_CSS__, 'dsh-ima')
+  // 预览引擎的样式不在这里注入：它现在是单独加载的（lib/viewer.js），
+  // 首屏到这里时 window.__DSH_IMA_VIEWER_CSS__ 还是 undefined，注入了也是空。
+  // 改成引擎加载完成时由 injectViewerCss() 补上。
+}
+
+/** 引擎加载完成后调用：把它的样式注入页面（只注入一次） */
+function injectViewerCss() {
+  var css = window.__DSH_IMA_VIEWER_CSS__
+  if (!css) return
+  if (document.querySelector('style[data-plugin-css="dsh-ima/viewer.css"]')) return
+  injectStyle('dsh-ima/viewer.css', css, 'dsh-ima')
 }
 
 // ── 图标（DSH 内置图标，与宿主视觉一致，零外部依赖） ──────
@@ -932,7 +942,10 @@ var VIEWER_URL = API + '/viewer.js'
 var viewerPromise = null
 
 function ensureViewer() {
-  if (window.__DSH_IMA_VIEWER__) return Promise.resolve(window.__DSH_IMA_VIEWER__)
+  if (window.__DSH_IMA_VIEWER__) {
+    injectViewerCss()
+    return Promise.resolve(window.__DSH_IMA_VIEWER__)
+  }
   if (viewerPromise) return viewerPromise
 
   viewerPromise = new Promise(function (resolve, reject) {
@@ -948,8 +961,12 @@ function ensureViewer() {
     s.dataset.plugin = 'dsh-ima'
     s.onload = function () {
       clearTimeout(timer)
-      if (window.__DSH_IMA_VIEWER__) resolve(window.__DSH_IMA_VIEWER__)
-      else reject(new Error('预览引擎加载后未就绪'))
+      if (window.__DSH_IMA_VIEWER__) {
+        // 引擎脚本自带 CSS 变量（window.__DSH_IMA_VIEWER_CSS__），加载完立刻注入，
+        // 否则组件没有样式 —— 会把 spinner 等元素显示成巨大圆环/错位。
+        injectViewerCss()
+        resolve(window.__DSH_IMA_VIEWER__)
+      } else reject(new Error('预览引擎加载后未就绪'))
     }
     s.onerror = function () {
       clearTimeout(timer)
@@ -1006,8 +1023,13 @@ function ViewerBox(props) {
         toolbar: true,
         theme: 'auto',
         plugins: V.makePlugins(),
-        onUnsupported: function () { if (!destroyed) setFallback(true) },
-        onError: function () { if (!destroyed) setFallback(true) },
+        onUnsupported: function (reason) {
+          // 把引擎给出的原因带出来，别只静默降级 —— 用户和排查都要知道为什么
+          if (!destroyed) { setFallback(true); setLoadErr(String(reason || '该格式暂不支持内联预览')) }
+        },
+        onError: function (reason) {
+          if (!destroyed) { setFallback(true); setLoadErr(String(reason || '预览出错')) }
+        },
       })
     } catch (e) {
       setFallback(true)
@@ -1053,7 +1075,8 @@ function ViewerBox(props) {
       return h('audio', { className: 'dsh-ima-media', src: props.source, controls: true })
     }
     return h('div', { className: 'dsh-ima-note', style: { marginTop: '12px' } },
-      '这个格式没法内联预览，点右上角「下载」拿原文件。')
+      '这个格式没法内联预览，点右上角「下载」拿原文件。' +
+      (loadErr ? '（原因：' + loadErr + '）' : ''))
   }
 
   return h('div', { ref: ref, className: 'dsh-ima-vbox', style: { flex: 1, minHeight: '60vh' } })

@@ -2,6 +2,24 @@
 
 本文件记录每个版本的变化。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.15.0] - 2026-12-16
+
+### 修复
+- **详情页预览报错 / 出现巨大黑圆环**。拆包后预览引擎改为首次预览时才加载，但样式注入仍写在界面初始化时：
+
+  ```js
+  injectStyle('dsh-ima/viewer.css', window.__DSH_IMA_VIEWER_CSS__, 'dsh-ima')
+  ```
+
+  那时引擎脚本还没加载，`window.__DSH_IMA_VIEWER_CSS__` 是 `undefined` —— 引擎的样式**从未注入页面**。组件以浏览器默认外观渲染，加载转圈被撑到满屏，就是截图里那个黑色大圆环。
+
+  修复：
+  - 界面初始化时不再注入引擎样式；
+  - 新增 `injectViewerCss()`，在引擎脚本 `onload` 后（以及引擎已存在时）注入，带去重判断。
+
+### 测试
+- 新增 `test/verify-viewer-css.js`：断言初始化不再用 undefined 注入、onload 后有补注入、client.js 语法可编译。
+
 ## [1.14.0] - 2026-12-15
 
 ### 修复
