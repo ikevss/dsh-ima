@@ -1404,11 +1404,11 @@ function ImaPage(props) {
     }).then(function (r) {
       if (r.ok) {
         setShowBind(false)
-        return refreshStatus().then(function () { return loadKbs() }).then(function () { return true })
+        return refreshStatus().then(function () { return loadKbs() }).then(function () { return { ok: true } })
       }
       setError(r.message)
-      return false
-    }).catch(function (e) { setError(msg(e)); return false })
+      return { ok: false, message: r.message || '' }
+    }).catch(function (e) { var m = msg(e); setError(m); return { ok: false, message: m } })
   }
 
   var onUnbind = function () {
@@ -2235,10 +2235,11 @@ function BindDialog(props) {
         if (triedRef.current === sig) return
         triedRef.current = sig
         setBusy(true)
-        props.onBind(c, k).then(function (ok) {
+        props.onBind(c, k).then(function (res) {
+          var ok = res === true || (res && res.ok)
           if (ok) { finish(); return }
           setAutoFailed(true)
-          setErrMsg('识别到的凭证没通过验证。点「改用自己填」检查，或重新打开 ima 页面复制一次。')
+          setErrMsg((res && res.message) || '识别到的凭证没通过验证。点「改用自己填」检查，或重新打开 ima 页面复制一次。')
         }).catch(function () {}).then(function () { setBusy(false) })
       }, function () { /* 没焦点/没授权，静默 */ })
     } catch (e) {}
@@ -2302,9 +2303,10 @@ function BindDialog(props) {
   if (mode === 'manual') {
     var submit = function () {
       setBusy(true); setErrMsg('')
-      props.onBind(clientId, apiKey).then(function (ok) {
+      props.onBind(clientId, apiKey).then(function (res) {
+        var ok = res === true || (res && res.ok)
         if (ok) finish()
-        else setErrMsg('这两串码没通过 ima 的验证。\n办法：回 ima 页面重新点「一键复制」，把复制到的整段文字直接粘到上面的框里 —— 不要只挑其中一部分。')
+        else setErrMsg((res && res.message) || '这两串码没通过 ima 的验证。\n办法：回 ima 页面重新点「一键复制」，把复制到的整段文字直接粘到上面的框里 —— 不要只挑其中一部分。')
       }).catch(function () {}).then(function () { setBusy(false) })
     }
     /**
